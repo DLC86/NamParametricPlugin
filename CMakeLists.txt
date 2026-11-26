@@ -106,6 +106,8 @@ if(NOT PNAM_GEMM_RESULT EQUAL 0)
 endif()
 message(STATUS "${PNAM_GEMM_OUTPUT}")
 
+include(patches/apply-filma2.cmake)
+
 file(GLOB NAM_CORE_SOURCES CONFIGURE_DEPENDS
   ${NAM_CORE_NAM_DIR}/*.cpp
   ${NAM_CORE_NAM_DIR}/*/*.cpp

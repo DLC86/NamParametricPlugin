@@ -80,8 +80,31 @@ size_t ReadCount(const nlohmann::json& entry, const char* key) {
   return value.get<size_t>();
 }
 
-// The trainer exports Lite then Full, each with the unchanged HyperWaveNet
-// layout. Select before constructing the DSP so only one audio network runs.
+// FiLMA2 and HyperWaveNet share the WaveNet DSP, control encoder and smoothing.
+void ConfigureFilm(nlohmann::json& config, int channels) {
+  const auto conditioning = config.at("film").at("conditioning").get<std::string>();
+  if (conditioning != "linear" && conditioning != "neural")
+    throw std::runtime_error("FiLMA2: unsupported conditioner.");
+
+  auto targets = nlohmann::json::array();
+  int offset = channels;  // Mono input rechannel.
+  const auto& kernels = config.at("layers").at(0).at("kernel_sizes");
+  for (size_t layer = 0; layer < kernels.size(); ++layer) {
+    const int taps = channels * kernels[layer].get<int>();
+    const int count = channels * (taps + 2);
+    targets.push_back({{"name", "FiLM " + std::to_string(layer)},
+                       {"mode", "film"}, {"export_offset", offset}, {"numel", count},
+                       {"out_features", channels}, {"rest_features", taps}});
+    // Skip the residual projection and its bias.
+    offset += count + channels * (channels + 1);
+  }
+  config["hypernet"] = {{"mode", "full"}, {"activation", "ReLU"},
+      {"hidden_sizes", conditioning == "linear" ? std::vector<int>{} : std::vector<int>{16}},
+      {"delta_map", std::move(targets)}};
+  config.erase("film");
+}
+
+// Select before constructing the DSP so only one audio network runs.
 nlohmann::json SelectHyperA2Branch(const nlohmann::json& model, ModelSize size) {
   if (model.at("version") != "1.0.0") {
     throw std::runtime_error("HyperA2: unsupported model version (expected 1.0.0).");
@@ -93,6 +116,10 @@ nlohmann::json SelectHyperA2Branch(const nlohmann::json& model, ModelSize size) 
     throw std::runtime_error("HyperA2: expected Lite and Full submodels and a flat weights array.");
   }
   nam::parse_param_specs(config, "HyperA2");
+  const auto kind = branches.at(0).at("architecture");
+  const bool film = kind == "FiLMA2";
+  if (!film && kind != "HyperWaveNet")
+    throw std::runtime_error("Unsupported parametric A2 submodel.");
   size_t cursor = 0;
   for (size_t index = 0; index < 2; ++index) {
     const auto& branch = branches[index];
@@ -101,7 +128,8 @@ nlohmann::json SelectHyperA2Branch(const nlohmann::json& model, ModelSize size) 
     const size_t count = ReadCount(branch, "weight_count");
     const size_t baseCount = ReadCount(branch, "base_weight_count");
     if (branch.at("name") != (index == 0 ? "lite" : "full") ||
-        branch.at("architecture") != "HyperWaveNet" ||
+        branch.at("architecture") != kind ||
+        (film && branchConfig.at("film").at("conditioning") != config.at("conditioning")) ||
         branch.at("max_value") != (index == 0 ? 0.5 : 1.0) ||
         branchConfig.at("params") != config.at("params") ||
         !nam::wavenet::a2_fast::is_a2_shape(branchConfig, &channels) ||
@@ -122,6 +150,8 @@ nlohmann::json SelectHyperA2Branch(const nlohmann::json& model, ModelSize size) 
   nlohmann::json child = model;
   child["architecture"] = "HyperWaveNet";
   child["config"] = selected.at("config");
+  if (film)
+    ConfigureFilm(child["config"], size == ModelSize::Lite ? 3 : 8);
   child["weights"] = nlohmann::json::array();
   for (size_t i = offset; i < offset + count; ++i) {
     child["weights"].push_back(weights[i]);
