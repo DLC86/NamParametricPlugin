@@ -231,6 +231,8 @@ nlohmann::json NamModelEngine::BakeStaticModel(const nlohmann::json& source,
     const double gain=curve.Evaluate(values[curve.index]);
     const auto scale=[gain](nlohmann::json& model) {
       model["config"]["head_scale"]=model["config"].value("head_scale",1.0)*gain;
+      // The optimized A2 player reads the scale from the weight stream.
+      model["weights"].back() = model["config"]["head_scale"];
       model["metadata"]["nam_parametric_plugin"]["static_export"]["output_gain"] = gain;
     };
     if (baked.at("architecture")=="SlimmableContainer")
