@@ -1,0 +1,83 @@
+diff --git a/NAM/hypernet.cpp b/NAM/hypernet.cpp
+index 79f931f..f555103 100644
+--- a/NAM/hypernet.cpp
++++ b/NAM/hypernet.cpp
+@@ -149,6 +149,14 @@ void Hypernetwork::_validate_target(const Target& target)
+   if (target.export_offset < 0)
+     throw std::invalid_argument("Hypernetwork: target " + target.name + " must have export_offset >= 0");
+ 
++  if (target.film)
++  {
++    if (target.out_features <= 0 || target.rest_features <= 0 ||
++        target.numel != static_cast<long long>(target.out_features) * (target.rest_features + 2LL) ||
++        target.output_width != 2LL * target.out_features)
++      throw std::invalid_argument("Hypernetwork: invalid FiLM target layout");
++    return;
++  }
+   if (!target.low_rank)
+   {
+     if (target.output_width != target.numel)
+@@ -379,6 +387,26 @@ void Hypernetwork::ApplyConditioning(const std::vector<float>& base, const std::
+     assert(flat_offset + target.output_width <= _flat_scratch.size());
+     assert(target.export_offset + target.numel <= static_cast<int>(out.size()));
+ 
++    if (target.film)
++    {
++      const auto channels = target.out_features;
++      const auto taps = target.rest_features;
++      float* conv = out.data() + target.export_offset;
++      float* bias = conv + channels * taps;
++      float* mixin = bias + channels;
++      for (int channel = 0; channel < channels; ++channel)
++      {
++        const float gamma = 1.0f + _flat_scratch[flat_offset + 2 * channel];
++        const float beta = _flat_scratch[flat_offset + 2 * channel + 1];
++        for (int tap = 0; tap < taps; ++tap)
++          conv[channel * taps + tap] *= gamma;
++        bias[channel] = gamma * bias[channel] + beta;
++        mixin[channel] *= gamma;
++      }
++      flat_offset += target.output_width;
++      continue;
++    }
++
+     if (!target.low_rank)
+     {
+       Eigen::Map<Eigen::VectorXf>(out.data() + target.export_offset, target.numel) +=
+diff --git a/NAM/hypernet.h b/NAM/hypernet.h
+index 483d67f..0b5a1f6 100644
+--- a/NAM/hypernet.h
++++ b/NAM/hypernet.h
+@@ -26,6 +26,8 @@ public:
+     int out_features;
+     int rest_features;
+     int output_width;
++    // FiLM targets span conv weights, conv biases and bias-free mixin weights.
++    bool film = false;
+   };
+ 
+   Hypernetwork(const HypernetSpec& spec, const std::vector<ParamSpec>& specs, std::span<const float> hypernet_state);
+diff --git a/NAM/wavenet/hyperwavenet.cpp b/NAM/wavenet/hyperwavenet.cpp
+index 95906f9..6187b17 100644
+--- a/NAM/wavenet/hyperwavenet.cpp
++++ b/NAM/wavenet/hyperwavenet.cpp
+@@ -102,6 +102,19 @@ nam::HypernetSpec parse_hypernet(const nlohmann::json& config)
+     if (target.export_offset < 0)
+       throw std::runtime_error(where + " export_offset must be >= 0.");
+ 
++    if (entry_mode == "film")
++    {
++      target.film = true;
++      target.out_features = entry.at("out_features").get<int>();
++      target.rest_features = entry.at("rest_features").get<int>();
++      if (target.out_features < 1 || target.out_features > 8 ||
++          target.rest_features < 1 || target.rest_features > 120)
++        throw std::runtime_error(where + " invalid FiLM dimensions.");
++      target.output_width = 2 * target.out_features;
++      hypernet.targets.push_back(std::move(target));
++      continue;
++    }
++
+     if (entry_mode == "full")
+     {
+       target.output_width = target.numel;
