@@ -24,6 +24,9 @@ inline constexpr double PI = std::numbers::pi_v<double>;
 #include "get_dsp.h"
 #include "wavenet/a2_fast.h"
 #include "wavenet/hyperwavenet.h"
+#include "wavenet/hyper_a2.h"
+#include "wavenet/film_a2.h"
+#include "kernel_weight_smoothing.h"
 
 namespace namparametric::dsp {
 
@@ -72,61 +75,9 @@ void NormalizeSwitchOptions(nlohmann::json& config) {
     NormalizeSwitchOptions(config["base_config"]);
 }
 
-size_t ReadCount(const nlohmann::json& entry, const char* key) {
-  const auto& value = entry.at(key);
-  if (!value.is_number_integer() || value < 0) {
-    throw std::runtime_error(std::string("HyperA2: invalid ") + key);
-  }
-  return value.get<size_t>();
-}
-
-// The trainer exports Lite then Full, each with the unchanged HyperWaveNet
-// layout. Select before constructing the DSP so only one audio network runs.
+// Use the common core's native HyperA2/FiLMA2 branch selector.
 nlohmann::json SelectHyperA2Branch(const nlohmann::json& model, ModelSize size) {
-  if (model.at("version") != "1.0.0") {
-    throw std::runtime_error("HyperA2: unsupported model version (expected 1.0.0).");
-  }
-  const auto& config = model.at("config");
-  const auto& weights = model.at("weights");
-  const auto& branches = config.at("submodels");
-  if (!weights.is_array() || !branches.is_array() || branches.size() != 2) {
-    throw std::runtime_error("HyperA2: expected Lite and Full submodels and a flat weights array.");
-  }
-  nam::parse_param_specs(config, "HyperA2");
-  size_t cursor = 0;
-  for (size_t index = 0; index < 2; ++index) {
-    const auto& branch = branches[index];
-    const auto& branchConfig = branch.at("config");
-    int channels = 0;
-    const size_t count = ReadCount(branch, "weight_count");
-    const size_t baseCount = ReadCount(branch, "base_weight_count");
-    if (branch.at("name") != (index == 0 ? "lite" : "full") ||
-        branch.at("architecture") != "HyperWaveNet" ||
-        branch.at("max_value") != (index == 0 ? 0.5 : 1.0) ||
-        branchConfig.at("params") != config.at("params") ||
-        !nam::wavenet::a2_fast::is_a2_shape(branchConfig, &channels) ||
-        channels != (index == 0 ? 3 : 8) || baseCount != (index == 0 ? 1871u : 12146u) ||
-        count <= baseCount || ReadCount(branch, "weight_offset") != cursor ||
-        cursor > weights.size() || count > weights.size() - cursor) {
-      throw std::runtime_error(
-          "HyperA2: inconsistent submodel topology, controls or weight layout.");
-    }
-    cursor += count;
-  }
-  if (cursor != weights.size()) {
-    throw std::runtime_error("HyperA2: weights contain unowned trailing values.");
-  }
-  const auto& selected = branches[size == ModelSize::Lite ? 0 : 1];
-  const size_t offset = ReadCount(selected, "weight_offset");
-  const size_t count = ReadCount(selected, "weight_count");
-  nlohmann::json child = model;
-  child["architecture"] = "HyperWaveNet";
-  child["config"] = selected.at("config");
-  child["weights"] = nlohmann::json::array();
-  for (size_t i = offset; i < offset + count; ++i) {
-    child["weights"].push_back(weights[i]);
-  }
-  return child;
+  return nam::wavenet::SelectHyperA2Branch(model, size == ModelSize::Lite);
 }
 
 bool IsStaticA2Container(const nlohmann::json& model) {
@@ -147,6 +98,15 @@ bool IsStaticA2Container(const nlohmann::json& model) {
 }
 
 nlohmann::json BakeWaveNet(const nlohmann::json& source, std::span<const float> values) {
+  if (source.at("architecture") == "FiLMA2") {
+    const auto specs = nam::parse_param_specs(source.at("config"), "FiLMA2");
+    if (values.size() != specs.size())
+      throw std::runtime_error("FiLMA2 control count mismatch");
+    for (size_t i = 0; i < specs.size(); ++i)
+      if (!std::isfinite(values[i]) || values[i] < specs[i].min || values[i] > specs[i].max)
+        throw std::runtime_error("Control is outside its model range: " + specs[i].name);
+    return nam::wavenet::BakeFilmA2(source, values);
+  }
   // Use the same parser, range validation and hypernetwork implementation as playback.
   // Construction also checks the complete base-weight layout before ApplyConditioning.
   auto validated = nam::get_dsp(source);
@@ -201,6 +161,8 @@ nlohmann::json NamModelEngine::BakeStaticModel(const nlohmann::json& source,
     const double gain=curve.Evaluate(values[curve.index]);
     const auto scale=[gain](nlohmann::json& model) {
       model["config"]["head_scale"]=model["config"].value("head_scale",1.0)*gain;
+      // The optimized A2 player reads the scale from the weight stream.
+      model["weights"].back() = model["config"]["head_scale"];
       model["metadata"]["nam_parametric_plugin"]["static_export"]["output_gain"] = gain;
     };
     if (baked.at("architecture")=="SlimmableContainer")
@@ -211,7 +173,7 @@ nlohmann::json NamModelEngine::BakeStaticModel(const nlohmann::json& source,
   }
   const auto architecture = normalizedSource.at("architecture").get<std::string>();
   nlohmann::json result;
-  if (architecture == "HyperWaveNet") {
+  if (architecture == "HyperWaveNet" || architecture == "FiLMA2") {
     result = BakeWaveNet(normalizedSource, values);
   } else if (architecture == "HyperA2" ||
              architecture == "ParametricSlimmableContainer") {
@@ -341,7 +303,7 @@ bool NamModelEngine::LoadModel(const std::string& modelPath, std::string& errorM
       if (!branchMetadata.is_object()) branchMetadata = nlohmann::json::object();
     }
     std::shared_ptr<const nlohmann::json> exportSource;
-    if (hyperA2 || config.at("architecture") == "HyperWaveNet")
+    if (hyperA2 || architecture == "HyperWaveNet" || architecture == "FiLMA2")
       exportSource = std::make_shared<const nlohmann::json>(original);
     if (hyperA2) {
       config = SelectHyperA2Branch(config, size);
@@ -501,7 +463,7 @@ void NamModelEngine::Reset(double sampleRate, int maxBlockSize) {
   }
   // Neural weights change linearly at every audio sample *within* the
   // convolution kernels; static/idle rendering stays on the original path.
-  if (auto* hyper = dynamic_cast<nam::wavenet::HyperWaveNet*>(mModel.get()))
+  if (auto* hyper = dynamic_cast<nam::kernel_weight_smoothing::WeightSmoothingControl*>(mModel.get()))
     hyper->ConfigureKernelSmoothing(
         std::max(2, static_cast<int>(std::lround(modelRate * 0.100))), 2);
 }

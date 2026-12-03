@@ -44,54 +44,13 @@ if(NOT EXISTS ${NAM_CORE_EIGEN_DIR}/Eigen/Core)
     "Run: git submodule update --init --recursive")
 endif()
 
-# The upstream core is pinned as a git submodule. Apply this narrowly scoped
-# opt-in HyperWaveNet weight-ramp patch in the build tree. It uses one DSP
-# instance; re-running CMake is safe and mismatched upstream revisions fail.
-set(PNAM_WEIGHT_SMOOTHING_PATCH
-  "${CMAKE_CURRENT_LIST_DIR}/patches/core-hyperwavenet-single-weight-smoothing.patch")
-# Experimental branch: an already installed direct kernel override also
-# contains the original weight-smoothing patch, so don't try to reverse
-# a now-modified original hunk on the second CMake configuration.
-if(NOT EXISTS "${NAM_CORE_NAM_DIR}/kernel_weight_smoothing.h")
-execute_process(
-  COMMAND git -C "${NAM_CORE_DIR}" apply --reverse --check "${PNAM_WEIGHT_SMOOTHING_PATCH}"
-  RESULT_VARIABLE PNAM_PATCH_ALREADY_APPLIED
-  OUTPUT_QUIET ERROR_QUIET)
-if(NOT PNAM_PATCH_ALREADY_APPLIED EQUAL 0)
-  execute_process(
-    COMMAND git -C "${NAM_CORE_DIR}" apply --check "${PNAM_WEIGHT_SMOOTHING_PATCH}"
-    RESULT_VARIABLE PNAM_PATCH_CAN_APPLY
-    ERROR_VARIABLE PNAM_PATCH_ERROR)
-  if(NOT PNAM_PATCH_CAN_APPLY EQUAL 0)
-    message(FATAL_ERROR
-      "Pinned HyperWaveNet core smoothing patch cannot be applied: ${PNAM_PATCH_ERROR}")
+# The shared core includes A2 SIMD, native FiLMA2 and sample-wise smoothing.
+foreach(header wavenet/a2_simd.h wavenet/film_a2.h kernel_weight_smoothing.h)
+  if(NOT EXISTS "${NAM_CORE_NAM_DIR}/${header}")
+    message(FATAL_ERROR "Shared NAM core missing ${header}; update submodules")
   endif()
-  execute_process(
-    COMMAND git -C "${NAM_CORE_DIR}" apply "${PNAM_WEIGHT_SMOOTHING_PATCH}"
-    RESULT_VARIABLE PNAM_PATCH_RESULT)
-  if(NOT PNAM_PATCH_RESULT EQUAL 0)
-    message(FATAL_ERROR "Failed to apply pinned HyperWaveNet weight-smoothing patch")
-  endif()
-endif()
-endif() # first-stage pinned core weight-smoothing patch
-
-# Install the final per-sample convolution-weight interpolation on the pinned
-# NAM core. The plugin uses a fixed linear 100/100 ms rate/ramp by default.
+endforeach()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
-execute_process(
-  COMMAND "${Python3_EXECUTABLE}"
-          "${CMAKE_CURRENT_LIST_DIR}/patches/apply-direct-kernel-smoothing.py"
-          "${NAM_CORE_DIR}"
-  RESULT_VARIABLE PNAM_DIRECT_KERNEL_RESULT
-  OUTPUT_VARIABLE PNAM_DIRECT_KERNEL_OUTPUT
-  ERROR_VARIABLE PNAM_DIRECT_KERNEL_ERROR)
-if(NOT PNAM_DIRECT_KERNEL_RESULT EQUAL 0)
-  message(FATAL_ERROR
-    "Direct-kernel smoothing could not be installed: "
-    "${PNAM_DIRECT_KERNEL_ERROR}")
-endif()
-message(STATUS "${PNAM_DIRECT_KERNEL_OUTPUT}")
-
 # Final GEMM implementation: retain per-sample linear alpha and one DSP, but
 # replace scalar delta-weight products with preallocated Eigen matrix kernels.
 execute_process(

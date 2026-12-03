@@ -139,6 +139,65 @@ void TestOutputVolume(const std::filesystem::path& directory, const nlohmann::js
   std::filesystem::remove(path);
 }
 
+void TestFilm(const std::filesystem::path& directory, const nlohmann::json& original,
+              const std::vector<float>& input) {
+  const auto path = directory / "film.pnam";
+  const auto bakedPath = directory / "film-baked.nam";
+  for (const bool neural : {false, true}) {
+    auto film = original;
+    film["architecture"] = "ParametricSlimmableContainer";
+    const std::string mode = neural ? "neural" : "linear";
+    auto& config = film["config"];
+    config.erase("hypernet");
+    config["conditioning"] = mode;
+    const auto& params = config.at("params");
+    const auto encoded = 1 + params.at(1).at("enum_names").size();
+    auto& weights = film["weights"] = nlohmann::json::array();
+    for (auto& branch : config["submodels"]) {
+      const auto offset = branch.at("weight_offset").get<size_t>();
+      const auto baseCount = branch.at("base_weight_count").get<size_t>();
+      branch["architecture"] = "FiLMA2";
+      branch["weight_offset"] = weights.size();
+      auto& child = branch["config"];
+      child.erase("hypernet");
+      child["film"] = {{"conditioning", mode}};
+      const auto& layer = child.at("layers").at(0);
+      const auto channels = layer.at("channels").get<size_t>();
+      const auto width = 2 * channels * layer.at("kernel_sizes").size();
+      const auto inputs = neural ? 16 : encoded;
+      for (size_t i = 0; i < baseCount; ++i)
+        weights.push_back(original["weights"][offset + i]);
+      if (neural) {
+        for (size_t i = 0; i < 16 * encoded; ++i)
+          weights.push_back(0.06f);
+        for (size_t i = 0; i < 16; ++i)
+          weights.push_back(0.2f);
+      }
+      for (size_t i = 0; i < width * inputs; ++i)
+        weights.push_back(i % 2 ? 0.02f : -0.02f);
+      for (size_t i = 0; i < width; ++i)
+        weights.push_back(i % 2 ? 0.01f : 0.4f);
+      for (size_t i = 0; i < width; ++i)
+        weights.push_back(0.0f);
+      branch["weight_count"] = weights.size() - branch["weight_offset"].get<size_t>();
+    }
+    const auto settings = std::vector<float>{2, 1};
+    { std::ofstream file(path); file << film; }
+    const auto baked = NamModelEngine::BakeStaticModel(film, settings, "film.pnam");
+    { std::ofstream file(bakedPath); file << baked; }
+    for (auto size : {ModelSize::Lite, ModelSize::Full}) {
+      NamModelEngine live, fixed;
+      std::string error;
+      Check(live.LoadModel(path.string(), error, size), error);
+      Check(fixed.LoadModel(bakedPath.string(), error, size), error);
+      Check(live.SetParameterValues(settings), "FiLMA2 controls rejected");
+      Compare(Render(live, input), Render(fixed, input));
+    }
+  }
+  std::filesystem::remove(path);
+  std::filesystem::remove(bakedPath);
+}
+
 void TestMalformedFiles(const std::filesystem::path& directory, const nlohmann::json& original) {
   for (int fault = 0; fault < 6; ++fault) {
     auto invalid = original;
@@ -252,6 +311,7 @@ int main(int argc, const char* const* argv) {
     }
     TestMalformedFiles(directory, Read(directory / "hyper_a2_low_rank.nam"));
     TestOutputVolume(directory, Read(directory / "hyper_a2_low_rank.nam"), input);
+    TestFilm(directory, Read(directory / "hyper_a2_low_rank.nam"), input);
     TestCalibration(directory);
     std::cout << "HyperA2 Full/Lite engine tests passed\n";
   } catch (const std::exception& error) {
