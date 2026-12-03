@@ -18,6 +18,15 @@
 #include "wavenet/hyperwavenet.h"
 
 using Json = nlohmann::json;
+// These historical experiments compare the generic WaveNet's step sizes.
+// Force that reference explicitly even for A2-shaped fixtures.
+std::unique_ptr<nam::DSP> LoadGenericHyperReference(const Json& source) {
+  const double rate=source.value("sample_rate",48000.0);
+  auto parsed=nam::wavenet::create_hyperwavenet_config(source.at("config"),rate);
+  dynamic_cast<nam::wavenet::HyperWaveNetConfig&>(*parsed).fast_audio_config.reset();
+  return parsed->create(source.at("weights").get<std::vector<float>>(),rate);
+}
+
 namespace fs = std::filesystem;
 constexpr int kRate = 48000;
 constexpr int kBlock = 257;
@@ -59,7 +68,7 @@ std::vector<float> MakeInput(bool tone) {
 
 Result Run(const Json& config, const std::vector<float>& target,
            const std::vector<float>& signal, int step, bool automate) {
-  auto dsp = nam::get_dsp(config);
+  auto dsp = LoadGenericHyperReference(config);
   auto* hyper = dynamic_cast<nam::wavenet::HyperWaveNet*>(dsp.get());
   auto* control = dynamic_cast<nam::IParametricControl*>(dsp.get());
   Require(hyper && control, "Expected a direct HyperWaveNet model");
@@ -143,7 +152,7 @@ int main(int argc, char** argv) {
     const auto params = ParseParams(argv[3]);
     const auto& specs = model.at("config").at("params");
     Require(params.size() == specs.size(), "Wrong number of controls");
-    auto validation = nam::get_dsp(model);
+    auto validation = LoadGenericHyperReference(model);
     auto* hyper = dynamic_cast<nam::wavenet::HyperWaveNet*>(validation.get());
     Require(hyper != nullptr, "Not a HyperWaveNet instance");
     hyper->SetParams(params);

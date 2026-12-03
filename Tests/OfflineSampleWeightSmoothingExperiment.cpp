@@ -21,6 +21,15 @@
 #include "wavenet/hyperwavenet.h"
 
 using Json = nlohmann::json;
+// These historical experiments compare the generic WaveNet's step sizes.
+// Force that reference explicitly even for A2-shaped fixtures.
+std::unique_ptr<nam::DSP> LoadGenericHyperReference(const Json& source) {
+  const double rate=source.value("sample_rate",48000.0);
+  auto parsed=nam::wavenet::create_hyperwavenet_config(source.at("config"),rate);
+  dynamic_cast<nam::wavenet::HyperWaveNetConfig&>(*parsed).fast_audio_config.reset();
+  return parsed->create(source.at("weights").get<std::vector<float>>(),rate);
+}
+
 namespace fs = std::filesystem;
 constexpr int kSampleRate = 48000;
 constexpr int kBlockSize = 257;
@@ -82,7 +91,7 @@ std::vector<float> MakeInput(bool tone) {
 }
 
 Result Run(const Json& source, int stepFrames, const std::vector<float>& input) {
-  auto model = nam::get_dsp(source);
+  auto model = LoadGenericHyperReference(source);
   auto* hyper = dynamic_cast<nam::wavenet::HyperWaveNet*>(model.get());
   Require(hyper != nullptr, "Fixture must instantiate HyperWaveNet");
   Require(model->NumInputChannels() == 1 && model->NumOutputChannels() == 1,

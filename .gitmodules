@@ -4,7 +4,7 @@
 [submodule "external/nam_core_parametric"]
 	path = external/nam_core_parametric
 	url = https://github.com/DLC86/NeuralAmpModelerCore.git
-	branch = feature/a2-simd-plugin-core
+	branch = feature/a2-simd-parametric-core
 [submodule "external/AudioDSPTools"]
 	path = external/AudioDSPTools
 	url = https://github.com/sdatkinson/AudioDSPTools.git
