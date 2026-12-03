@@ -106,7 +106,7 @@ if(NOT PNAM_GEMM_RESULT EQUAL 0)
 endif()
 message(STATUS "${PNAM_GEMM_OUTPUT}")
 
-include(patches/apply-filma2.cmake)
+# FiLMA2 is implemented natively in the pinned shared A2 core.
 
 file(GLOB NAM_CORE_SOURCES CONFIGURE_DEPENDS
   ${NAM_CORE_NAM_DIR}/*.cpp
