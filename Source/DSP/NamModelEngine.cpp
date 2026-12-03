@@ -22,6 +22,7 @@ inline constexpr double PI = std::numbers::pi_v<double>;
 
 #include "dsp/ResamplingContainer/ResamplingContainer.h"
 #include "get_dsp.h"
+#include "favero_pnam.h"
 #include "wavenet/a2_fast.h"
 #include "wavenet/hyperwavenet.h"
 
@@ -313,7 +314,9 @@ bool NamModelEngine::LoadModel(const std::string& modelPath, std::string& errorM
     if (!stream) {
       throw std::runtime_error("Could not open model file.");
     }
-    auto config = nlohmann::json::parse(stream);
+    const auto document = nlohmann::json::parse(stream);
+    const bool favero = nam::IsFaveroPNAM(document);
+    auto config = favero ? nam::FaveroPNAMHostView(document) : document;
     const auto original = config;
     NormalizeSwitchOptions(config["config"]);
     const auto originalNeural = pnam::OutputGainCurve::NeuralSource(original);
@@ -373,7 +376,7 @@ bool NamModelEngine::LoadModel(const std::string& modelPath, std::string& errorM
       else if (validLoudness(rootMetadata))
         effectiveMetadata["loudness"] = rootMetadata["loudness"];
     }
-    auto loadedModel = nam::get_dsp(config);
+    auto loadedModel = favero ? nam::LoadFaveroPNAM(document) : nam::get_dsp(config);
     if (loadedModel == nullptr) {
       errorMessage = "Model loader returned null model.";
       return false;
@@ -459,6 +462,9 @@ bool NamModelEngine::LoadModel(const std::string& modelPath, std::string& errorM
     mRenderedValues = loadedValues;
     mExportSource = std::move(exportSource);
     mGearType = std::move(gearType);
+    mIsFaveroPNAM = favero;
+    mFaveroTrimDb = favero && document.contains("output_trim_db")
+        ? std::optional<double>(document.at("output_trim_db").get<double>()) : std::nullopt;
     mSupportsSizeSelection = supportsSizeSelection;
     mModelSize = size;
     mParametricControl = loadedParametricControl;
@@ -479,7 +485,7 @@ void NamModelEngine::Reset(double sampleRate, int maxBlockSize) {
   mGainCurrent = mGainTarget;
   mMaxExternalBlockSize = maxBlockSize;
   const double modelRate = GetModelSampleRateForProcessing();
-  mUpdateIntervalSamples = std::max(1, static_cast<int>(std::lround(modelRate * 0.100)));
+  mUpdateIntervalSamples = mIsFaveroPNAM ? 1 : std::max(1, static_cast<int>(std::lround(modelRate * 0.100)));
   mUpdateCooldownRemaining = 0;
   if (mParametricControl)
     mParametricControl->SetParams(mParameterValues);
@@ -570,6 +576,7 @@ double NamModelEngine::GetInputCalibrationGainDb(double interfaceLevel, bool ena
 double NamModelEngine::GetOutputCalibrationGainDb(double interfaceLevel, OutputMode mode) const {
   if (mModel == nullptr) return 0.0;
   if (mode == OutputMode::Auto) {
+    if (mFaveroTrimDb) return *mFaveroTrimDb;
     const bool amp = mGearType == "amp" || mGearType == "pedal_amp" || mGearType == "amp_cab" ||
                      mGearType == "amp_pedal_cab";
     mode = amp ? OutputMode::Normalized : OutputMode::Calibrated;

@@ -1,5 +1,8 @@
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <numbers>
 #include <span>
@@ -101,6 +104,47 @@ void TestModel(const std::string& label, const std::string& path, const size_t e
   std::cout << label << ": params=" << expectedParams << ", nominal_rms=" << nominalRms
             << ", alternate_rms=" << alternateRms << ", difference_rms=" << differenceRms << '\n';
 }
+
+void TestFaveroPNAM() {
+  using namespace namparametric::dsp;
+  const auto path = std::filesystem::temp_directory_path() /
+      ("favero-pnam-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".pnam");
+  struct Cleanup {
+    std::filesystem::path path;
+    ~Cleanup() { std::error_code ec; std::filesystem::remove(path, ec); }
+  } cleanup{path};
+  {
+    std::ofstream file(path);
+    file << R"PNAM({"format":"pnam","version":1,"amplifier":"Synthetic FiLM","controls":[{"id":"gain","label":"Gain","min":0,"max":10,"default":5,"model_min":0,"model_max":1,"capture_step":0.2}],"base_nam":{"version":"0.7.0","architecture":"WaveNet","sample_rate":48000,"metadata":{},"config":{"layers":[{"input_size":1,"condition_size":1,"head":{"out_channels":1,"kernel_size":1,"bias":true},"channels":1,"kernel_sizes":[1],"dilations":[1],"activation":[{"type":"Tanh"}],"bottleneck":1,"head1x1":{"active":false,"out_channels":1,"groups":1},"layer1x1":{"active":true,"groups":1},"groups_input":1,"groups_input_mixin":1,"conv_pre_film":{"active":false,"shift":true,"groups":1},"conv_post_film":{"active":false,"shift":true,"groups":1},"input_mixin_pre_film":{"active":false,"shift":true,"groups":1},"input_mixin_post_film":{"active":false,"shift":true,"groups":1},"activation_pre_film":{"active":false,"shift":true,"groups":1},"activation_post_film":{"active":false,"shift":true,"groups":1},"layer1x1_post_film":{"active":false,"shift":true,"groups":1},"head1x1_post_film":{"active":false,"shift":true,"groups":1},"gating_mode":["none"],"secondary_activation":[null],"slimmable":null}],"head":null,"head_scale":1},"weights":[1,1,0,0,1,0,1,0,1]},"film_linear":[{"scale":[[0.5]],"shift":[[0.25]],"bias":[0.1]}],"output_trim_db":6})PNAM";
+    if (!file) throw std::runtime_error("Cannot write synthetic Favero PNAM fixture");
+  }
+  NamModelEngine engine;
+  std::string error;
+  if (!engine.LoadModel(path.string(), error)) throw std::runtime_error("Favero load: " + error);
+  const auto& specs = engine.GetParameterInfos();
+  if (specs.size() != 1 || specs[0].name != "Gain" || specs[0].minValue != 0 ||
+      specs[0].maxValue != 10 || engine.GetParameterValues()[0] != 5 ||
+      engine.SupportsSizeSelection())
+    throw std::runtime_error("Favero PNAM control metadata mismatch");
+  if (std::abs(engine.GetOutputCalibrationGainDb(12, OutputMode::Auto) - 6) > 1e-6 ||
+      engine.GetOutputCalibrationGainDb(12, OutputMode::Raw) != 0)
+    throw std::runtime_error("Favero PNAM trim mismatch");
+  engine.Reset(48000, 64);
+  for (const float dial : {5.f, 0.f, 10.f, 2.5f}) {
+    const std::vector<float> values{dial};
+    if (!engine.SetParameterValues(values)) throw std::runtime_error("Favero control rejected");
+    std::vector<float> in(64, .2f), out(64);
+    engine.Process(in.data(), out.data(), 64);
+    const float g = dial / 10;
+    const float expected = std::tanh((1 + .5f*g)*.2f + .25f*g + .1f);
+    for (const auto actual : out)
+      if (!std::isfinite(actual) || std::abs(actual - expected) > 2e-4f)
+        throw std::runtime_error("Favero PNAM preactivation FiLM parity mismatch");
+  }
+  const std::vector<float> invalid{11};
+  if (engine.SetParameterValues(invalid)) throw std::runtime_error("Favero invalid control accepted");
+  std::cout << "Favero PNAM: native FiLM and knob mapping parity passed\n";
+}
 }  // namespace
 
 int main(const int argc, const char* const* argv) {
@@ -110,6 +154,7 @@ int main(const int argc, const char* const* argv) {
   }
 
   try {
+    TestFaveroPNAM();
     TestModel("ConcatWaveNet", argv[1], 5);
     TestModel("HyperWaveNet", argv[2], 2);
   } catch (const std::exception& error) {
