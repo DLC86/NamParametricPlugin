@@ -68,7 +68,7 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
 
     steps:
       - name: Use pinned Eigen GitHub mirror
@@ -84,6 +84,9 @@ jobs:
 
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          vsversion: '2022'
+          toolset: '14.44'
 
       - name: Configure
         run: cmake --preset windows-release -DNAM_PARAMETRIC_BUILD_TESTS=ON

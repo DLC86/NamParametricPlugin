@@ -36,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         # Test commits marked [windows-only] avoid macOS/Linux builds.
-        include: ${{ fromJSON((inputs.windows_only || contains(github.event.head_commit.message, '[windows-only]')) && '[{"os":"windows-latest","preset":"windows-release","artifact":"Windows-x64"}]' || '[{"os":"windows-latest","preset":"windows-release","artifact":"Windows-x64"},{"os":"macos-15-intel","preset":"mac-release","artifact":"macOS"}]') }}
+        include: ${{ fromJSON((inputs.windows_only || contains(github.event.head_commit.message, '[windows-only]')) && '[{"os":"windows-2022","preset":"windows-release","artifact":"Windows-x64"}]' || '[{"os":"windows-2022","preset":"windows-release","artifact":"Windows-x64"},{"os":"macos-15-intel","preset":"mac-release","artifact":"macOS"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Use pinned Eigen GitHub mirror
@@ -54,6 +54,9 @@ jobs:
       - name: Set up MSVC
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          vsversion: '2022'
+          toolset: '14.44'
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DNAM_PARAMETRIC_BUILD_TESTS=OFF
       - name: Build
