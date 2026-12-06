@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(NamParametricPlugin VERSION 0.5.5)
+project(NamParametricPlugin VERSION 0.5.6)
 
 include(CTest)
 
@@ -45,7 +45,7 @@ if(NOT EXISTS ${NAM_CORE_EIGEN_DIR}/Eigen/Core)
 endif()
 
 # The shared core includes A2 SIMD, native FiLMA2 and sample-wise smoothing.
-foreach(header wavenet/a2_simd.h wavenet/film_a2.h kernel_weight_smoothing.h)
+foreach(header wavenet/a2_simd.h wavenet/film_a2.h kernel_weight_smoothing.h favero_pnam.h)
   if(NOT EXISTS "${NAM_CORE_NAM_DIR}/${header}")
     message(FATAL_ERROR "Shared NAM core missing ${header}; update submodules")
   endif()
@@ -290,6 +290,11 @@ if(NAM_PARAMETRIC_BUILD_TESTS)
     NAM_SAMPLE_FLOAT=1
     NAM_ENABLE_A2_FAST=1
   )
+
+  if(BUILD_TESTING)
+    add_test(NAME favero_pnam COMMAND nam_model_smoke_test --favero-only)
+    set_tests_properties(favero_pnam PROPERTIES TIMEOUT 60)
+  endif()
 
   add_executable(ir_normalization_test
     Tests/IrNormalizationTest.cpp

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -72,6 +73,8 @@ class NamModelEngine {
   bool mSupportsSizeSelection = false;
   ModelSize mModelSize = ModelSize::Full;
   std::string mGearType;
+  bool mIsFaveroPNAM = false;
+  std::optional<double> mFaveroTrimDb;
   nam::IParametricControl* mParametricControl = nullptr;
   std::vector<ModelParameterInfo> mParameterInfos;
   std::vector<float> mParameterValues;
