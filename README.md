@@ -1,90 +1,263 @@
 # PNAM Player
 
-**Version 0.5.4 (draft)** renames the plug-in to **PNAM Player** by
-**The Tone Scientist**, matching NAM Oversampler's DAW manufacturer grouping
-(manufacturer code `TTSc`, distinct plug-in code `PnPl`).
-The large title is entirely red, the version is shown underneath it, and
-the new-release LED appears next to the version. Input Calibration is now a
-text-only dBu field with up to three decimal places (0.001 dBu resolution);
-the automation parameter ID is unchanged.
+**The Tone Scientist · Version 0.5.6**
 
-This version includes the NAM metadata fix: input/output calibration and gear
-type are read from the outer model; loudness follows the active Lite/Full
-submodel with fallback to outer loudness. **DAW migration notice:** the new
-plug-in/manufacturer codes and product name may cause existing sessions to
-treat PNAM Player as a separate plug-in. Keep backups of existing sessions.
+PNAM Player is an open-source JUCE-based Neural Amp Modeler player for static
+NAM and parametric NAM models. Parametric models expose the captured gear's
+knobs and switches directly in the plugin, rather than limiting playback to
+a single captured setting.
 
-**Version 0.5.3** fixes macOS Standalone recording permission: the packaged
-`Info.plist` now declares why the standalone needs access to CoreAudio
-microphone/instrument inputs. The macOS operating-system privacy prompt can
-therefore grant access to the selected audio interface, including a PreSonus
-Studio 26c. The Standalone's **original startup input mute and its visible
-feedback-warning notification are intentionally unchanged**. To hear the
-guitar, open the notification's **Settings...** button, select the correct
-input/output device and channel, then clear **Mute audio input**. Also permit
-the standalone under **System Settings → Privacy & Security → Microphone**,
-if requested; restart the standalone after changing a previously denied
-permission. This is a focused host/packaging fix: AU, VST3, model processing,
-GEMM weight smoothing and the version-update LED are unchanged.
+Available as VST3 and Standalone on Windows, macOS and Linux, and as AU on macOS.
+The player shares its native optimized parametric inference core with the
+Compare page of [ParaNAM Trainer](https://github.com/DLC86/ParaNAM-Trainer).
 
-**Version 0.5.2** optimizes the **per-sample linear weight ramps** using
-preallocated Eigen matrix multiplications for changing convolution kernels:
-the active audio engine remains a single network, with the same fixed
-**100 ms update / 100 ms Linear interpolation**. No external hypernetwork
-thread is introduced. NeuralAudio's equivalent A2 GEMM optimization was
-validated with deterministic audio/CPU benchmarks before being ported to
-the plugin's separate parametric core.
+[Downloads](https://github.com/DLC86/NamParametricPlugin/releases) · [0.5.6 release notes](docs/release-0.5.6.md) · [Credits](#credits)
 
-The plugin now **silently checks for published updates** when the UI opens,
-outside the audio callback. When a newer version exists, a small red LED
-beside the version blinks; clicking it opens the official GitHub release.
-No startup dialog, automatic download, update installation or audio-thread
-network activity. If offline or GitHub is unavailable, nothing is shown.
+## Features
 
-**Version 0.5.1 (draft)** adopts a single-network **100 ms weight-update
-interval** and **100 ms linear per-sample smoothing** directly in the
-HyperWaveNet convolution kernels. The earlier two-network Crossfade, old
-output-step correction and the experimental Control smoothing / timing / curve
-selectors have been removed. The sound at stationary knob settings is
-unchanged; the new algorithm only interpolates intermediate weights during
-control changes. Linear Volume remains a separate post-model gain stage.
+- Load static .nam models and parametric .pnam models, including legacy parametric .nam files.
+- Automatically generated continuous knobs and multi-position switches, preserving model defaults and control ordering.
+- Full/Lite model-size selection for supported dual-size A2 models.
+- Native HyperA2 and FiLMA2 Linear/Neural playback with an optimized SIMD A2 runtime.
+- Native Faverooo ParametricNAM v1 playback (A1 WaveNet with per-layer FiLM).
+- Mono and independent dual-mono stereo processing.
+- Smooth parametric control changes and separate, smoothed Linear Volume control when present in the model.
+- Static NAM export at the current control settings, for supported parametric architectures.
+- Optional cabinet IR loading and bypass, input/output level calibration, and automatic sample-rate conversion.
+- Session recall of model and IR paths, control values, model size, stereo mode and playback settings.
+- A discreet red update indicator beside the version number for newer published releases.
 
-**Switch metadata** now supports the new `config.params[].options` format:
-each option has `name`, original neural `value`, and visual `index_sw`.
-Switch labels follow `index_sw` but underlying one-hot values, session values,
-static exports and model weights retain their original meaning. Legacy
-`enum_names` models remain supported. The separate control `index` still
-orders knobs/switches/Linear Volume in the UI.
+## Supported models
 
-**Version 0.5.0** adds support for new
-`ParametricSlimmableContainer` models (while still loading older `HyperA2`
-and `ParametricOutputGain` files), plus optional
-`extensions.linear_volume` output attenuation. The measured Linear Volume
-curve is evaluated after the neural model, with click-free smoothing;
-Full/Lite, calibration, and static export remain supported.
+| Model type | Playback | Size selection | Static NAM export |
+| --- | --- | --- | --- |
+| Standard NAM (supported upstream NAM architectures) | Yes | Where a supported dual-size A2 container is present | Already static |
+| Static A2 SlimmableContainer | Yes | Full / Lite | Already static |
+| ConcatWaveNet / ConcatLSTM | Yes, for supported core schemas | Fixed | No |
+| HyperWaveNet | Yes | Fixed | Yes |
+| HyperA2 / ParametricSlimmableContainer (HyperA2) | Yes | Full / Lite for dual-size models | Yes |
+| FiLMA2 Linear / Neural | Yes | Full / Lite for supported dual-size models; fixed for single-size models | Yes |
+| Faverooo ParametricNAM v1 | Yes | Fixed | No |
 
-The plugin also recognizes optional `config.params[].index` metadata
-exported from the ParaNAM Trainer Plan page. It arranges neural knobs,
-switches and Linear Volume by one shared zero-based display order while
-keeping the original neural parameter indices for audio processing, session
-recall and static NAM export. Models without these new indices retain
-their previous layout. The new 0.5.1 draft also includes this ordering support.
+Legacy ParametricOutputGain models and models with extensions.linear_volume
+are also supported. The file extension alone does not determine the architecture;
+the loader reads the model's contents.
 
-The IR loader now compensates for AudioDSPTools' built-in −18 dB gain and
-normalizes IR response using the same **64 log-spaced 100–5000 Hz band-power**
-target as ParaNAM Trainer's **Compare** page. This targets a **0 dB mean
-spectral gain**, not identical perceived loudness at every frequency. The
-correction is computed off the real-time audio thread and recalculated
-whenever the sample rate changes. Unlike previous versions, enabling an IR
-should no longer cause an unexplained large drop in output level.
-IR convolution is still a separate optional stage and the plugin's output
-gain knob remains independent.
+Full is the default for new dual-size instances. Lite uses the smaller network
+to reduce CPU use. Only the selected size runs per audio channel. Changing
+sizes loads the replacement off the audio thread and preserves the controls;
+the selected size is saved in the session.
 
-The prior interface update introduced a #bf0000 red accent, neutral-gray
-surfaces and the TTS/NAM On Steroids logo.
+### Faverooo ParametricNAM v1
 
-JUCE-based `VST3 + AU + Standalone` plugin for loading and running Neural Amp Modeler (`.nam` and `.pnam`) models,
-including parametric NAM models via `nam_core_parametric`.
+Version 0.5.6 loads format: "pnam", version: 1 files from
+[ParametricNAM-Training](https://github.com/Faverooo/ParametricNAM-Training)
+directly, without conversion or retraining. The original A1 WaveNet uses
+per-layer linear FiLM conditioning. Physical control ranges, defaults and
+model-domain mappings are retained.
+
+Auto output mode honors the optional output_trim_db value. Raw bypasses
+that trim; explicit Normalized and Calibrated modes use their ordinary
+metadata-based behavior. The model has one fixed size and does not support
+static NAM export. Controls update at audio-block boundaries rather than
+using the HyperWaveNet weight ramp.
+
+## DSP and performance
+
+The 0.5.6 shared A2 runtime uses optimized stationary and moving-weight
+kernels, including AVX2/FMA on supported x86 CPUs and NEON on supported
+ARM CPUs. Runtime dispatch retains a fallback when the SIMD path is not
+available. The implementation uses frame tiling and time-lane SIMD ideas from
+[nam-runtime-x86-turbo (namturbo)](https://github.com/MihirShrivastav/nam-runtime-x86-turbo)
+by Mihir Shrivastava, as well as multi-frame convolution work from NeuralAudio
+by Mike Oliphant.
+
+For supported HyperWaveNet/HyperA2 control changes, weight generation is
+rate-limited to 100 ms of model time and weights interpolate linearly over
+100 ms, sample by sample inside a single running neural network per
+audio channel. There is no user-selectable crossfade or Eco mode. FiLMA2
+conditioning uses the shared native A2 implementation. Linear Volume is a
+separate post-model gain with independent smoothing.
+
+Performance depends on the model, selected size, CPU, host sample rate and
+buffer size. Stereo runs two independent model histories and therefore
+requires more CPU than mono. No fixed speedup is promised.
+
+See [shared Compare core](docs/compare-shared-core.md) and
+[A2 SIMD implementation notes](docs/a2_simd_experimental.md) for technical
+background.
+
+## Downloads and installation
+
+Download the package for your operating system and plugin format from the
+[Releases page](https://github.com/DLC86/NamParametricPlugin/releases).
+Package names below use the 0.5.6 naming convention; a version is available
+to ordinary users once its release is published.
+
+| Platform | Architecture | Formats |
+| --- | --- | --- |
+| Windows | x86_64 | VST3, Standalone |
+| macOS | Universal (Intel x86_64 + Apple Silicon arm64) | VST3, AU, Standalone |
+| Linux | x86_64 | VST3, Standalone |
+
+### Windows
+
+Extract PNAM-Player-0.5.6-Windows-VST3.zip and copy the complete
+PNAM Player.vst3 bundle to:
+
+```text
+C:\Program Files\Common Files\VST3\
+```
+
+For standalone use, extract PNAM-Player-0.5.6-Windows-Standalone.zip and
+run PNAM Player.exe. Keep accompanying package files together. Rescan
+plugins in your DAW if required.
+
+The builds are unsigned; Windows SmartScreen may show a warning. Verify
+that the package came from the official release before allowing it to run.
+Standalone supports ASIO, WASAPI and DirectSound. For ASIO, install the
+audio interface manufacturer's compatible 64-bit driver and select it in
+the audio settings.
+
+### macOS
+
+Extract the desired PNAM-Player-0.5.6-macOS-*.zip package.
+
+- VST3: copy PNAM Player.vst3 to ~/Library/Audio/Plug-Ins/VST3/
+- AU: copy PNAM Player.component to ~/Library/Audio/Plug-Ins/Components/
+- Standalone: move PNAM Player.app to Applications or another suitable folder.
+
+The builds are unsigned and not notarized. macOS Gatekeeper may block the
+first launch. After verifying the origin of the package, use the relevant
+Open Anyway option in System Settings > Privacy & Security if available.
+For a trusted downloaded package, the quarantine attribute can also be
+removed from that individual bundle:
+
+```bash
+xattr -cr "/Applications/PNAM Player.app"
+xattr -cr "$HOME/Library/Audio/Plug-Ins/VST3/PNAM Player.vst3"
+xattr -cr "$HOME/Library/Audio/Plug-Ins/Components/PNAM Player.component"
+```
+
+The standalone starts with audio input muted to prevent feedback. Configure
+the device and channels in audio settings, allow microphone/instrument input
+access under System Settings > Privacy & Security > Microphone if requested,
+then unmute input when your monitoring setup is safe. Restart the application
+after granting a previously denied permission if needed.
+
+### Linux
+
+Extract PNAM-Player-0.5.6-Linux-x86_64-VST3.tar.gz into the VST3 directory
+(usually ~/.vst3/), preserving the full PNAM Player.vst3 bundle. Rescan
+plugins in the DAW. For standalone, extract the corresponding
+Standalone.tar.gz and run the PNAM Player executable.
+
+Linux packages are built on Ubuntu 22.04; compatible X11/XWayland, system
+audio and graphics/font libraries are required. ALSA and JACK are supported
+by the standalone.
+
+## Usage
+
+1. Open PNAM Player in your DAW or launch the standalone app.
+2. Click **Select Model** and choose a .nam or .pnam file.
+3. For parametric models, adjust the knobs and switches displayed in the model parameter area.
+4. Choose Full or Lite when a size selector is available.
+5. Optionally select a WAV cabinet impulse response with **Select IR**.
+6. Set the Input and Output gains and configure calibration in Settings.
+
+### Mono and stereo
+
+The button next to Output Gain switches between mono (one ring) and stereo
+(two overlapping rings). Mono is the default, including older sessions.
+
+- **Mono:** processes the left/mono input once and sends the same result to both outputs.
+- **Stereo:** processes the left and right inputs independently using the same model,
+  IR and shared control settings, with separate DSP histories for both channels.
+
+Stereo requires two input channels. The plugin supports mono or stereo input
+with stereo output. Stereo mode does not turn a mono NAM capture into a
+learned stereo model.
+
+### Model controls and metadata
+
+Controls appear automatically from the selected model, with the original
+ranges, defaults and switch options. The optional display index and switch
+option index_sw metadata determine visual order without changing neural
+parameter indices or the actual numeric switch values. Legacy enum_names
+metadata remains supported.
+
+Model settings and size are restored with the session. Dynamic neural
+controls are not individually exposed as DAW automation parameters.
+The fixed host parameters include Input Gain, Output Gain, IR Enabled,
+Calibrate Input, Input Calibration, Output Mode and Stereo.
+
+### Input and output calibration
+
+Input and Output knobs provide independent manual trims from -12 to +12 dB.
+
+Open **Settings** to configure Calibrate input, Input calibration and Output
+mode. Input calibration is the analog dBu level corresponding to 0 dBFS at
+your interface's current input gain, not the level of the guitar signal.
+The field supports -60 to +60 dBu with 0.001 dBu resolution and defaults
+to +12 dBu. Input calibration is applied only when enabled and model input
+metadata is present.
+
+| Output mode | Automatic gain correction |
+| --- | --- |
+| Raw | None |
+| Normalized | Targets -18 dBFS using the model loudness metadata |
+| Calibrated | Uses model output level and the playback interface reference |
+| Auto (default) | Normalized for amp-type gear, Calibrated otherwise; uses Faverooo's exported trim when present |
+
+Missing metadata does not create an invented correction. Input/output
+calibration and gear type come from the outer model; loudness follows the
+active Full/Lite branch with fallback to outer metadata. Changing input
+calibration alone does not recompute the current output trim.
+
+### Impulse responses
+
+Load a cabinet IR in WAV format using Select IR, and enable or bypass the IR
+independently of the neural model. The IR stage follows the model and uses
+the same normalization approach as ParaNAM Trainer's Compare page:
+compensation for AudioDSPTools' built-in -18 dB gain and 64 log-spaced
+band-power measurements between 100 and 5000 Hz, targeting 0 dB mean
+spectral gain. This is not a guarantee of identical perceived loudness.
+IR normalization is calculated outside the real-time audio callback and
+updated when the sample rate changes.
+
+### Export static NAM
+
+For supported HyperWaveNet, HyperA2 and FiLMA2 models, set the controls and
+click **Export NAM...**. The plugin bakes the selected settings into a
+static .nam file without retraining. Dual-size A2 exports retain Full and
+Lite in a static SlimmableContainer; single-size exports retain the
+supported baked size. Loading a dual-size static file requires a compatible
+player.
+
+The export includes the model's own Linear Volume curve evaluated at the
+chosen setting where applicable. External IR, manual Input/Output gains and
+playback calibration are not baked into the model. The export runs in the
+background using a snapshot of the current settings; it does not overwrite
+the original parametric file. Faverooo PNAM v1 and Concat models do not
+offer static export.
+
+### Updates and DAW migration
+
+The version LED blinks when a newer published release is detected. Clicking
+it opens the release page. Update checks run outside audio processing and
+do not download or install updates automatically.
+
+PNAM Player uses manufacturer The Tone Scientist (TTSc) and plugin code
+PnPl. Sessions made with older NAM Parametric Plugin identifiers may treat
+it as a different plugin. Keep backups before migrating.
+
+## Related projects and models
+
+- [ParaNAM Trainer](https://github.com/DLC86/ParaNAM-Trainer) — capture and train static NAM and parametric models, with the shared native Compare runtime.
+- [Shared inference core](https://github.com/DLC86/NeuralAmpModelerCore/tree/feature/a2-simd-parametric-core) — the pinned native parametric inference core.
+- [Phillip Self's parametric trainer](https://github.com/phillipmself/neural-amp-modeler-parametric) — original parametric model training foundations.
+- [Faverooo ParametricNAM-Training](https://github.com/Faverooo/ParametricNAM-Training) — the reference trainer for PNAM v1.
+- [Upstream example models](https://github.com/phillipmself/NamParametricPlugin/releases/tag/models-5153-v1) — example 5153 100W ConcatWaveNet and HyperWaveNet captures.
 
 ## Credits
 
@@ -98,268 +271,83 @@ NeuralAudio. The A2 SIMD optimizations introduced in version 0.5.6 are inspired 
 **[Mihir Shrivastava](https://github.com/MihirShrivastav)**'s
 [nam-runtime-x86-turbo (namturbo)](https://github.com/MihirShrivastav/nam-runtime-x86-turbo)
 (MIT), particularly its frame tiling and time-lane SIMD layout, adapted to the
-shared parametric HyperA2/FiLMA2 runtime. DLC86 maintains this fork and its extensions.
+shared parametric HyperA2/FiLMA2 runtime. Native ParametricNAM v1 support builds on **[Faverooo](https://github.com/Faverooo)**'s
+[reference trainer](https://github.com/Faverooo/ParametricNAM-Training) and
+[reference inference core](https://github.com/Faverooo/ParametricNeuralAmpModelerCore)
+(MIT). DLC86 maintains this fork and its extensions.
 
 See [CREDITS.md](CREDITS.md) for the full attribution overview and
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for license notices. Current release
 sources are maintained on [main](https://github.com/DLC86/NamParametricPlugin/tree/main).
 
-## Related Projects
+## Development
 
-This plugin builds on two companion repositories:
-
-- [neural-amp-modeler-parametric](https://github.com/phillipmself/neural-amp-modeler-parametric) —
-  trains and generates the parametric `.nam` models this plugin loads.
-- [NeuralAmpModelerCoreParametric](https://github.com/phillipmself/NeuralAmpModelerCoreParametric) —
-  the core inference code (vendored here as `nam_core_parametric`) that allows the plugin to run
-  those parametric models.
-
-## Download
-
-Prebuilt builds are published on the
-[Releases page](https://github.com/DLC86/NamParametricPlugin/releases).
-
-### macOS (universal: `arm64` + `x86_64`)
-
-1. Download `NAM-Parametric-Plugin-<version>-macOS-VST3.zip`, `...-macOS-AU.zip`, and/or
-   `...-macOS-Standalone.zip` (standalone app).
-2. Unzip, then move the plugin into the matching folder (or the `.app` wherever you like):
-   - VST3: `~/Library/Audio/Plug-Ins/VST3/`
-   - AU: `~/Library/Audio/Plug-Ins/Components/`
-3. **These builds are unsigned/unnotarized**, so macOS Gatekeeper will refuse to open them the
-   first time. To allow it:
-   - Right-click (or Control-click) the `.app`/`.vst3`/`.component` and choose **Open**, then
-     confirm in the dialog that appears, **or**
-   - Run in Terminal:
-     ```bash
-     xattr -cr "/path/to/NAM Parametric Plugin.app"
-     xattr -cr ~/Library/Audio/Plug-Ins/VST3/"NAM Parametric Plugin.vst3"
-     xattr -cr ~/Library/Audio/Plug-Ins/Components/"NAM Parametric Plugin.component"
-     ```
-   You only need to do this once per download.
-
-### Windows (x64)
-
-1. Download `NAM-Parametric-Plugin-<version>-Windows-VST3.zip` and/or
-   `...-Windows-Standalone.zip`.
-2. Unzip, then move the `.vst3` folder into `C:\Program Files\Common Files\VST3\` (or run the
-   standalone `.exe` wherever you like).
-3. **This build is unsigned**, so Windows SmartScreen may warn that it's from an unrecognized
-   publisher. Click **More info**, then **Run anyway**. You only need to do this once per download.
-
-### Linux (x86_64)
-
-1. Download `NAM-Parametric-Plugin-<version>-Linux-x86_64-VST3.tar.gz` and/or
-   `...-Linux-x86_64-Standalone.tar.gz` from this fork's Releases page.
-2. Extract the VST3 archive and place the complete `NAM Parametric Plugin.vst3`
-   directory in `~/.vst3/`, then rescan plugins in your Linux DAW.
-3. Extract the standalone archive and run `NAM Parametric Plugin`. The tar archive
-   preserves its executable permission.
-
-Builds are tested on Ubuntu 22.04 with X11 (or XWayland) and ALSA/JACK support.
-Other distributions need compatible system audio, X11 and font libraries.
-The Linux presets use Clang/LLD because the vendored resampling library's type
-aliases are rejected by GCC. GitHub Actions runs the audio/control/calibration
-regression tests under a virtual display and checks for missing runtime libraries.
-
-## Models
-
-Parametric `.nam` models are published as their own releases, separate from the plugin builds, on the
-[Releases page](https://github.com/phillipmself/NamParametricPlugin/releases). Model releases use a
-`models-*` tag so they version independently of the plugin.
-
-**Latest:**
-[5153 100W (Blue) — Parametric Models v1](https://github.com/phillipmself/NamParametricPlugin/releases/tag/models-5153-v1)
-
-- `5153_100w_Blue_ConcatWaveNet_BoostInput+4dB.nam` — ConcatWaveNet capture.
-- `5153_100w_Blue_HyperWaveNet_BoostInput+4dB.nam` — HyperWaveNet capture.
-- `models-5153-v1.zip` — both of the above.
-
-To use a model, download a `.nam` file and load it in the plugin (see [Usage Notes](#usage-notes)).
-
-> **Input calibration:** These models run a little quiet on the input. Add roughly **4–6 dB of input
-> gain** for them to respond like a real 5153. Future model releases will be more accurately
-> input-calibrated, so this extra input gain won't be needed.
-
-## Scope (v1)
-
-- Mono input/output processing path.
-- Host-automatable parameters:
-  - `Input Gain` (`-12 dB` to `+12 dB`)
-  - `Output Gain` (`-12 dB` to `+12 dB`)
-- Model load via file chooser (`.nam`).
-- Parametric models may use **`.pnam`**, as exported by ParaNAM Trainer. Legacy
-  parametric `.nam` files still load; the content and metadata format are the same.
-  **Export NAM...** continues to produce a static **`.nam`**.
-- Dynamic model parameters are generated in the plugin UI and applied at runtime.
-- **Fixed control smoothing:** HyperWaveNet weights update no faster than
-  once per 100 ms of model time, with a 100 ms **linear per-sample interpolation
-  inside convolution kernels** on a single audio network. No crossfade or
-  settings selector remains. Legacy sessions ignore obsolete smoothing choices.
-  Linear Volume remains independent.
-- **Export NAM...** freezes HyperWaveNet controls into a static WaveNet, or HyperA2
-  controls into one static file containing **both Lite and Full**. The suggested
-  filename includes the settings; custom metadata records every control name and
-  value. No retraining is required. See [Static NAM export](docs/Static-NAM-export.md).
-- `HyperA2` parametric files from the [DLC86 trainer](https://github.com/DLC86/neural-amp-modeler-parametric/tree/codex/parametric-a2)
-  load with **Full (8 channels) selected by default**, independently of the trainer's
-  playback preference. The model bar exposes **Full / Lite (3 channels)** for these files.
-  Changing size loads the replacement in the background and retains current knob values.
-  Sessions remember an explicitly selected Lite mode; older sessions default to Full.
-- **Settings** contains **Input calibration**, **Calibrate input** and **Output mode**,
-  using NAM Oversampler's level equations and update rules: changing Input calibration
-  updates drive without simultaneously recomputing the output trim. Details are in
-  [HyperA2 and level calibration](docs/HyperA2-and-calibration.md).
-- Dynamic model parameters are **not** exposed as host automation parameters in v1.
-- Plugin state persists:
-  - APVTS state
-  - `modelPath` (absolute path)
-  - dynamic model parameter values by ordered index and name
-  - HyperA2 Full/Lite selection and level-calibration settings
-- Sample-rate mismatch between DAW and model is handled via AudioDSPTools resampling.
-
-## Repository Layout
-
-- `Source/`: plugin processor/editor and NAM integration layer.
-- `external/JUCE`: JUCE submodule.
-- `external/nam_core_parametric`: NAM core with parametric support.
-- `external/AudioDSPTools`: resampling container dependency.
-
-## Prerequisites
-
-macOS:
-- Xcode command line tools
-- CMake `>= 3.22`
-- Ninja
-- `clang-format` (for local formatting consistency)
-
-Windows:
-- Visual Studio (Desktop development with C++ workload) or the standalone MSVC Build Tools
-- Ninja
-- CMake `>= 3.22`
-- Run from a "Developer PowerShell/Command Prompt for VS" (or run `vcvarsall.bat`/`Enter-VsDevShell` first) so `cl.exe` is on `PATH`
-
-## Setup
-
-Initialize submodules (required):
+Clone the repository with its pinned submodules:
 
 ```bash
+git clone --recurse-submodules https://github.com/DLC86/NamParametricPlugin.git
+cd NamParametricPlugin
 git submodule update --init --recursive
 ```
 
-## Build
+Requirements: CMake (at least 3.22; use a version supporting the checked-in
+presets), Ninja and a C++ toolchain. On macOS use Xcode command line tools.
+On Windows use Visual Studio 2022 with the Desktop development with C++
+workload and MSVC v143 (the release workflow pins toolset 14.44).
+Run Windows commands in the x64 developer command prompt.
 
-macOS debug build:
-
-```bash
-cmake --preset mac-debug
-cmake --build --preset mac-debug -j 8
-```
-
-macOS release build:
+Linux uses Clang/LLD and the dependencies listed in the
+[Linux build workflow](.github/workflows/linux-build.yml).
 
 ```bash
+# macOS
 cmake --preset mac-release
-cmake --build --preset mac-release -j 8
-```
+cmake --build --preset mac-release --parallel 3
 
-Windows release build:
-
-```bash
+# Windows
 cmake --preset windows-release
-cmake --build --preset windows-release
+cmake --build --preset windows-release --parallel 3
+
+# Linux
+cmake --preset linux-release
+cmake --build --preset linux-release --parallel 3
 ```
 
-## Model Smoke Test
+Debug presets are also provided for each platform. Artifacts appear in
+`build/<preset>/NamParametricPlugin_artefacts/<configuration>/`, in the
+VST3, AU (macOS), and Standalone directories.
 
-The smoke-test executable loads one `ConcatWaveNet` and one `HyperWaveNet` model, renders at a
-mismatched host sample rate with a non-power-of-two block size, applies alternate full parameter
-vectors, and checks for finite, non-silent, parameter-dependent output:
+### Regression tests
+
+Configure the desired preset with NAM_PARAMETRIC_BUILD_TESTS=ON.
+For example, on macOS:
 
 ```bash
-./build/mac-debug/nam_model_smoke_test /path/to/concat.nam /path/to/hyper.nam
+cmake --preset mac-release -DNAM_PARAMETRIC_BUILD_TESTS=ON
+cmake --build --preset mac-release --parallel 3 --target nam_model_smoke_test static_export_test hyper_a2_engine_test ir_normalization_test
+ctest --test-dir build/mac-release --output-on-failure --no-tests=error -R '^(static_export|hyper_a2_engine|ir_normalization|favero_pnam)$'
 ```
 
-To register the same check with CTest, configure with model paths and then run CTest:
+Use the corresponding preset and build directory on Windows or Linux
+(and xvfb-run -a for headless Linux GUI tests). The 0.5.6 draft build
+workflow verifies these tests on all three platforms before packaging.
 
-```bash
-cmake --preset mac-debug \
-  -DNAM_CONCAT_TEST_MODEL=/path/to/concat.nam \
-  -DNAM_HYPER_TEST_MODEL=/path/to/hyper.nam
-ctest --test-dir build/mac-debug --output-on-failure
-```
+Additional HyperA2 processor/switch-combination tests and model fixtures are
+available under [Tests](Tests/). The original multi-switch integration
+fixtures can be generated with Tests/generate_switch_fixture.py using the
+appropriate trainer repository.
 
-## Run (Standalone)
+### Repository layout
 
-After a debug build, launch:
+- Source/: JUCE processor, editor, DSP integration and UI.
+- external/nam_core_parametric/: shared native parametric NAM inference core.
+- external/JUCE/: plugin and desktop framework.
+- external/AudioDSPTools/: resampling and IR infrastructure.
+- Tests/: model, DSP, export, calibration and UI regression tests.
 
-```bash
-./build/mac-debug/NamParametricPlugin_artefacts/Debug/Standalone/NAM\ Parametric\ Plugin.app/Contents/MacOS/NAM\ Parametric\ Plugin
-```
+## License
 
-VST3 / AU output paths (debug):
-
-```text
-build/mac-debug/NamParametricPlugin_artefacts/Debug/VST3/NAM Parametric Plugin.vst3
-build/mac-debug/NamParametricPlugin_artefacts/Debug/AU/NAM Parametric Plugin.component
-```
-
-## Usage Notes
-
-1. Open plugin.
-2. Click `Load .nam Model`.
-3. Choose a `.nam` file.
-4. If the model is parametric, dynamic controls appear under `Model Parameters`.
-5. Adjust `Input Gain` / `Output Gain` as needed (bounded to `-12/+12 dB`).
-
-Multiple switches can coexist with continuous knobs. Each switch shows one button per
-named position, with one selected at a time; selecting a position leaves the other
-switches unchanged. All combinations of positions are selectable. The panel scrolls
-vertically for multiple rows and horizontally when a single switch is too wide, so
-every position stays reachable. Session saves and HyperA2 Full/Lite changes preserve
-each control's selection.
-
-### Multi-switch integration test
-
-Generate actual trainer exports and reference audio for all 30 combinations of
-three switches (3, 2 and 5 positions), mixed with two knobs:
-
-```bash
-python Tests/generate_switch_fixture.py --trainer-dir /path/to/neural-amp-modeler-parametric --output build/test-fixtures
-```
-
-Configure with `-DNAM_HYPER_A2_TEST_DIR=/absolute/path/to/build/test-fixtures` and
-`-DNAM_PARAMETRIC_BUILD_TESTS=ON`, then build `hyper_a2_processor_test`. Run
-`ctest --test-dir <build-directory> -C Release -R switch_combinations --output-on-failure`.
-The test clicks the real controls and checks audio against the trainer for
-HyperA2 Full/Lite, HyperWaveNet and ConcatWaveNet (120 combinations in total).
-It also checks independent defaults, session restoration, selection preservation
-across A2 size changes, and access to all positions of a wide 20-position switch.
-
-## Manual Validation Checklist
-
-Run these checks before merging major changes:
-
-1. Build succeeds with `cmake --preset mac-debug` and `cmake --build --preset mac-debug`.
-2. Plugin loads with no model and processes audio safely (pass-through + gains).
-3. Gains are bounded to `-12/+12 dB` and audible as expected.
-4. Non-parametric model loads; dynamic section shows no controls.
-5. Parametric model loads; continuous sliders and switch menus appear and audibly affect output.
-6. Model sample-rate mismatch still processes audio without failure (resampling active).
-7. Save/reload session restores gains, `modelPath`, and dynamic values by name.
-8. Missing/broken stored `modelPath` does not crash and plugin remains usable.
-
-## Known Limitations (v1)
-
-- Dynamic model parameters are UI-only (no host automation IDs).
-- Mono-only internal processing.
-- Model load is chooser-only (no drag/drop).
-- Windows build is CI-built but less battle-tested than the macOS path (macOS is the primary dev environment).
-
-Windows standalone builds include ASIO alongside WASAPI and DirectSound. Select
-ASIO in the audio settings, then choose the interface driver. The interface must
-have its own compatible 64-bit ASIO driver installed.
-
-### Faverooo ParametricNAM v1
-
-Native playback of `format: "pnam"`, `version: 1` files exported by [ParametricNAM-Training](https://github.com/Faverooo/ParametricNAM-Training) (A1 WaveNet with per-layer linear FiLM). The base WaveNet weights remain unchanged; each control update computes the affine scale and shift applied after convolution plus input mixer and before activation. Physical knob ranges/defaults and their model-domain mappings are retained. The model has one fixed size. Auto output mode uses the optional exported `output_trim_db` as its default playback gain; Raw bypasses the trim and explicit Calibrated/Normalized modes retain their normal semantics. Control changes are applied between audio blocks without a hypernetwork weight ramp. Existing PNAM and NAM formats are unaffected by this dispatch. Static baking/export of this format is not supported. The implementation is based on the publicly documented [reference trainer](https://github.com/Faverooo/ParametricNAM-Training/blob/HEAD/nam_param/variants.py) and [reference Core](https://github.com/Faverooo/ParametricNeuralAmpModelerCore) (MIT).
+See [LICENSE](LICENSE), [CREDITS.md](CREDITS.md) and
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The open-source JUCE
+builds use AGPLv3; component licenses and notices are retained. The Tone
+Scientist branding is separate from the software licenses.
