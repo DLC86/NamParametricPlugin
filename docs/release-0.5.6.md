@@ -17,7 +17,7 @@
 - Corrected static export with Linear Volume: synchronize the exported WaveNet head scale with its serialized weight stream.
 - Regression coverage for FiLMA2 and static exports, HyperA2 playback, control changes, IR normalization, and native Faverooo v1 control mapping, output trim and sample-level FiLM parity.
 
-Thanks to Faverooo for the reference trainer and core implementation, and to the contributors to the shared A2 SIMD optimizations.
+Special thanks to **[Mihir Shrivastava](https://github.com/MihirShrivastav)**, author of [nam-runtime-x86-turbo (namturbo)](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) (MIT), whose SIMD frame tiling and time-lane layout inspired the A2 optimizations in this release. Thanks also to **Faverooo** for the reference trainer and core implementation, and to **Mike Oliphant** for NeuralAudio's multi-frame convolution work.
 
 ## Packages
 

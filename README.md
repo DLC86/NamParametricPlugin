@@ -94,7 +94,11 @@ This fork is based on **[Phillip Self](https://github.com/phillipmself)**'s
 which introduced its parametric plugin and inference foundations. The underlying
 NAM ecosystem and AudioDSPTools were created by **Steven Atkinson** and contributors.
 The current HyperA2 fast path also incorporates work derived from **Mike Oliphant**'s
-NeuralAudio. DLC86 maintains this fork and its extensions.
+NeuralAudio. The A2 SIMD optimizations introduced in version 0.5.6 are inspired by
+**[Mihir Shrivastava](https://github.com/MihirShrivastav)**'s
+[nam-runtime-x86-turbo (namturbo)](https://github.com/MihirShrivastav/nam-runtime-x86-turbo)
+(MIT), particularly its frame tiling and time-lane SIMD layout, adapted to the
+shared parametric HyperA2/FiLMA2 runtime. DLC86 maintains this fork and its extensions.
 
 See [CREDITS.md](CREDITS.md) for the full attribution overview and
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for license notices. Current release
